@@ -1,11 +1,7 @@
 param([string]$Compiler = "", [switch]$SkipTests)
 $ErrorActionPreference = 'Stop'
-$BuildRoot = 'E:\OScope\build'
+$BuildRoot = Join-Path $PSScriptRoot 'build'
 $FrontendOutput = Join-Path $BuildRoot 'frontend'
-New-Item -ItemType Directory -Force 'E:\OScope\temp','E:\OScope\cache','E:\OScope\logs','E:\OScope\test-results','E:\OScope\data' | Out-Null
-$env:TEMP = 'E:\OScope\temp'
-$env:TMP = 'E:\OScope\temp'
-$env:TMPDIR = 'E:\OScope\temp'
 Set-Location $PSScriptRoot
 if (!$Compiler) {
     if (Test-Path 'tools/llvm-mingw/bin/clang.exe') { $Compiler = Join-Path $PSScriptRoot 'tools/llvm-mingw/bin/clang.exe' }

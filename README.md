@@ -1,76 +1,160 @@
-# OScope — Operating System Simulator
+# OScope
 
-OScope is a local teaching simulator for process management, CPU scheduling, synchronization and a simulated virtual filesystem. The active backend is C11; the desktop is HTML, CSS and JavaScript. It is not a real operating system and File Explorer never accesses the Windows filesystem.
+## Interactive Operating System Simulator
 
-The working project and Git checkout are located at `E:\OScope`. Run build and test commands from this directory; build products, temporary files and captured logs are configured under `E:\OScope`.
+OScope is a C11 educational simulator that lets students watch operating-system algorithms execute through real data structures. It combines a simulated desktop with a live Kernel Inspector, process control blocks, CPU schedulers, synchronization labs, and a virtual file system.
 
-## Run on Windows
+> OScope is a local teaching tool. It is not a bootable operating system, emulator, virtual machine, or Windows file manager.
 
-From the project directory:
+## Quick start
+
+Requirements: Windows, PowerShell, and a C11 compiler. The repository includes an LLVM-MinGW compiler under `tools/` when available.
+
+From the repository folder:
 
 ```powershell
+powershell -ExecutionPolicy Bypass -File .\build.ps1
 powershell -ExecutionPolicy Bypass -File .\run.ps1
-# Optional port override:
+```
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). To use another port:
+
+```powershell
 powershell -ExecutionPolicy Bypass -File .\run.ps1 -Port 8085
 ```
 
-Open http://127.0.0.1:8080. The server binds to loopback. `launch.cmd` builds if needed and starts OScope. Keep its console open; Ctrl+C stops the server.
+You can also double-click `launch.cmd`. The server binds to loopback only. Keep the console open while using OScope; press `Ctrl+C` to stop it.
 
-## Build
-
-The build uses bundled LLVM-MinGW Clang when available, or `clang` from PATH. It compiles only `.c` files as C11. Executables and frontend assets go to `E:\OScope\build`; temporary files and all created cache, log, test-result and simulated-data directories are under `E:\OScope`.
-
-If an OScope server executable is already running, the build chooses another filename (`oscope.exe`, `oscope-next.exe` or `oscope-next2.exe`) so it does not interrupt the open session. `run.ps1` starts the newest server executable in that directory.
+If Windows blocks the standalone test executable, build the application without running that executable:
 
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 *>&1 | Tee-Object -FilePath E:\OScope\logs\build.txt
-# CMake alternative; keep its metadata and objects on E:
-cmake -S . -B E:/OScope/build/cmake -DCMAKE_BUILD_TYPE=Release
-cmake --build E:/OScope/build/cmake --config Release
-ctest --test-dir E:/OScope/build/cmake -C Release --output-on-failure
+powershell -ExecutionPolicy Bypass -File .\build.ps1 -SkipTests
 ```
+
+## What to show in a presentation
+
+1. Open **Kernel Inspector** and explain that it is a viewer; opening it does not create a process.
+2. Select **FCFS**, choose **Load demo workload**, and show the linked-list queue containing P101, P102 and P103.
+3. Use **Step +1** to show dispatch, CPU execution, PCB updates, queue operations and timestamped events.
+4. Let FCFS finish. The expected execution order is `P101: 0–5`, `P102: 5–8`, `P103: 8–12`.
+5. Reset, select **Round Robin**, keep the quantum at `2`, and load the demo again. Show the circular array slots and wraparound.
+6. Run the demo. The expected order is `P101: 0–2`, `P102: 2–4`, `P103: 4–6`, `P101: 6–8`, `P102: 8–9`, `P103: 9–11`, `P101: 11–12`.
+7. Open **Concurrency Lab** to demonstrate Readers–Writers policies and Dining Philosophers deadlock prevention.
+8. Open **File Explorer** to demonstrate the session-only virtual file system.
 
 ## Implemented features
 
-- FCFS with a custom linked queue; Round Robin with a custom circular queue.
-- Educational non-preemptive LIFO with a custom C stack. The actual backend stack is shown top-first; older work can starve.
-- Non-preemptive Priority scheduling with a custom C binary min-heap. Lower numbers have higher priority; ties use arrival time, then PID. The inspector draws parent-to-child arrows from real heap indexes, highlights heapify swaps returned by C, shows the array and explains the legend.
-- Play/pause, manual step, speed controls, reset, demo workload, Gantt timeline, PCB table, events, metrics and process termination.
-- Simulated File Explorer: nested folders and text files, create/open/edit/save, rename/delete, back/forward/parent navigation, recursive search, hierarchy, metadata and 1 MiB capacity. It is session-only and clears when the server exits.
-- **Concurrency Lab** is the last item in the scrollable left desktop launcher, below File Explorer. Scroll the launcher down and select it; its tabs switch between Readers–Writers and Dining Philosophers.
-- **Concurrency Lab** with deterministic Readers–Writers reader-preference and writer-preference policies, simultaneous readers, exclusive writers, FIFO waiting queues, reader-count mutex events, shared/exclusive resource-lock state, and counters.
-- Dining Philosophers with five participants and forks, a naive strategy that reaches a controlled deadlock, and a lower-fork-first strategy that prevents cycles. The wait-for graph, fork owners, participant states, completed meals and deadlock state come from C.
-- Both labs use a deterministic clock and a split visualization/code view. C emits each synchronization event with its event kind and source line; the code pane highlights the latest backend event, including waits, lock/mutex acquire/release and critical sections. No frontend timer advances code highlighting, and no real threads or random timing are used.
-- Calculator, session-only editor and simulated terminal. Opening those three apps creates the existing 4, 8 and 6 tick workloads. Kernel Inspector and File Explorer are utility windows and intentionally create no CPU process.
+### Process management and scheduling
 
-The C backend is in `src/main.c`, `src/core/` and `src/structures/`. The HTTP server handles requests sequentially on a loopback socket. The frontend renders returned state; it does not invent stacks, heaps, locks, fork ownership or participant states. Legacy C++ sources and vendored headers remain for reference but are excluded from active PowerShell and CMake builds.
+- C11 process manager with process control blocks and states: `NEW`, `READY`, `RUNNING`, and `TERMINATED`.
+- FCFS using a manually implemented linked queue.
+- Round Robin using a manually implemented circular queue.
+- LIFO using a manually implemented stack.
+- Priority scheduling using a manually implemented binary min-heap.
+- Play, pause, single-step, reset, speed control, configurable quantum, demo workload, Gantt timeline, metrics, PCB inspection, event history, and manual termination.
+- The frontend renders backend state; scheduling decisions and algorithm logs come from C.
 
-## API
+### Concurrency Lab
 
-All mutations use JSON POST requests. Simulation mutations return a full process snapshot; filesystem and concurrency operations return their corresponding C-owned state.
+- Readers–Writers with reader-preference and writer-preference policies.
+- FIFO waiting queues, shared-reader access, exclusive-writer access, mutex and resource-lock events.
+- Dining Philosophers with five participants and forks.
+- A naive strategy that can reach a controlled deadlock.
+- A lower-fork-first resource-order strategy that prevents circular wait.
+- Deterministic clocks, wait-for graph data, fork ownership, participant state, and source-line event highlighting.
 
-| Method | Path | Purpose |
+### Virtual desktop applications
+
+- Kernel Inspector: the main teaching interface.
+- Calculator: functional arithmetic; opening it creates a four-tick simulated workload.
+- Text Editor: session-only editing; opening it creates an eight-tick workload.
+- Terminal: supports `help`, `ps`, `status`, `clear`, `kill PID`, and `create NAME BURST`.
+- File Explorer: session-only virtual folders and text files with create, open, edit, save, rename, delete, navigation, and search.
+- Simulated system clock, movable windows, focus/layering, minimize, maximize, close, taskbar, and viewport clamping.
+
+## Architecture
+
+```text
+HTML / CSS / JavaScript desktop
+            │ JSON over HTTP
+            ▼
+       C11 HTTP server
+            │
+            ▼
+  C simulation and lab engines
+            │
+            ├── process manager and schedulers
+            ├── linked queue / circular queue / stack / min-heap
+            ├── Readers–Writers / Dining Philosophers
+            └── virtual file system
+```
+
+The active backend is C11:
+
+- `src/main.c` — loopback HTTP server and API routing
+- `src/core/simulation.c` — process state, scheduling, clock, events, history
+- `src/core/concurrency.c` — Readers–Writers and Dining Philosophers
+- `src/core/filesystem.c` — session-only virtual file system
+- `src/structures/structures.c` — linked queue, circular queue, stack, and min-heap
+
+The browser is a presentation layer. It does not implement scheduling, fabricate synchronization state, access host files, or execute host shell commands. The HTTP server is intentionally single-threaded and deterministic for teaching and reproducibility.
+
+## API overview
+
+All mutations use JSON `POST` requests and return C-owned state.
+
+| Method | Endpoint | Purpose |
 |---|---|---|
-| GET | `/api/state` | Read scheduler state |
-| POST | `/api/processes`, `/api/kill` | Create or terminate a process |
-| POST | `/api/config` | Select `FCFS`, `RR`, `LIFO`, or `PRIORITY` |
-| POST | `/api/tick`, `/api/reset`, `/api/demo` | Control CPU simulation |
-| POST | `/api/fs/list`, `/api/fs/create`, `/api/fs/save` | Browse and modify virtual files |
-| POST | `/api/fs/rename`, `/api/fs/delete`, `/api/fs/search` | Manage and search virtual entries |
-| POST | `/api/concurrency/rw/{state,reset,start,stop,step}` | Run Readers–Writers simulation |
-| POST | `/api/concurrency/dp/{state,reset,start,stop,step}` | Run Dining Philosophers simulation |
+| `GET` | `/api/state` | Read process and scheduler state |
+| `POST` | `/api/processes` | Create a process |
+| `POST` | `/api/kill` | Terminate a process |
+| `POST` | `/api/config` | Select `FCFS`, `RR`, `LIFO`, or `PRIORITY` |
+| `POST` | `/api/tick`, `/api/reset`, `/api/demo` | Control the simulation |
+| `POST` | `/api/fs/*` | Browse and modify the virtual file system |
+| `POST` | `/api/concurrency/rw/*` | Control Readers–Writers |
+| `POST` | `/api/concurrency/dp/*` | Control Dining Philosophers |
+
+## Build details
+
+The PowerShell build compiles only C11 sources with warnings treated as errors. It writes executables and copied frontend assets to the repository’s local `build/` directory. If an OScope server is already running, it selects an alternate executable name so the active session is not interrupted.
+
+```powershell
+# Build and run C unit tests
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1
+
+# Build without launching the standalone test executable
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 -SkipTests
+
+# Optional CMake build
+cmake -S . -B build-cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build-cmake --config Release
+ctest --test-dir build-cmake -C Release --output-on-failure
+```
 
 ## Verification
 
+The repository includes three validation layers:
+
+- `tests/simulation_tests.c` checks the C data structures, schedulers, process transitions, file system, and concurrency invariants.
+- `tests/api_tests.py` exercises the compiled server over HTTP, including input validation and exact scheduling timelines.
+- `tests/browser_tests.py` checks desktop interactions and visual state with Playwright when Chromium is installed.
+
 ```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\build.ps1 *>&1 | Tee-Object -FilePath E:\OScope\logs\build.txt
-python tests\api_tests.py *>&1 | Tee-Object -FilePath E:\OScope\test-results\api.txt
-# Optional browser acceptance suite requires Playwright already available:
-python tests\browser_tests.py *>&1 | Tee-Object -FilePath E:\OScope\test-results\browser.txt
+python tests\api_tests.py
+python tests\browser_tests.py
 ```
 
-The build runs C unit assertions for the custom structures, schedulers and concurrency invariants. The API suite covers FCFS/RR compatibility, stack and heap order, filesystem operations, lock policies, deadlock detection and per-event code-line mapping. Browser checks include heap arrows and the Concurrency Lab, but require Playwright. See [TEST_RESULTS.md](TEST_RESULTS.md) for checks actually run.
+See [TEST_RESULTS.md](TEST_RESULTS.md) for the latest recorded verification results.
 
-## Limitations
+## Current limitations
 
-The virtual filesystem does not persist across server restarts. Synchronization labs are deterministic models, not OS threads; critical sections have fixed durations. The HTTP service is intentionally single-threaded. Its small JSON reader handles the flat request objects used by this app rather than general JSON. Priority aging, multiple CPUs, blocking I/O, paging and memory allocation are not modeled.
+- One simulated CPU and deterministic integer bursts.
+- No paging, virtual memory, blocking I/O, priority aging, or multicore execution.
+- The virtual file system is cleared when the server exits.
+- Synchronization labs model algorithmic behavior; they do not create real OS threads.
+- The HTTP service is intentionally local and single-threaded.
+- The small request parser supports the flat JSON objects used by this application rather than every form of JSON.
+
+## Project status
+
+OScope is a Phase 1/college demonstration project. Its strongest teaching points are the C implementations of queues, stack, heap, process control, scheduling, synchronization state, and the live connection between backend data structures and the desktop visualization.
