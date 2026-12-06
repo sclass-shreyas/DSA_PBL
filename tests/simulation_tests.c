@@ -1,0 +1,16 @@
+#include "core/simulation.h"
+#include "core/concurrency.h"
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+static int checks;
+#define CHECK(x) do { assert(x); checks++; } while(0)
+static void stack_heap_tests(void){IntStack s;CHECK(stack_init(&s));CHECK(stack_is_empty(&s));CHECK(stack_push(&s,3));CHECK(stack_push(&s,8));int v;CHECK(stack_peek(&s,&v)&&v==8);CHECK(stack_pop(&s,&v)&&v==8);CHECK(stack_pop(&s,&v)&&v==3);CHECK(!stack_pop(&s,&v));stack_destroy(&s);MinHeap h;CHECK(heap_init(&h));CHECK(heap_insert(&h,(HeapItem){9,2,0}));CHECK(heap_insert(&h,(HeapItem){8,1,1}));CHECK(heap_insert(&h,(HeapItem){4,1,1}));HeapItem x;CHECK(heap_peek(&h,&x)&&x.pid==4);CHECK(heap_extract_top(&h,&x)&&x.pid==4);CHECK(heap_extract_top(&h,&x)&&x.pid==8);CHECK(heap_extract_top(&h,&x)&&x.pid==9);CHECK(heap_is_empty(&h));heap_destroy(&h);}
+static void schedule(const char*a,const int*expected,size_t count){Simulation s;CHECK(simulation_init(&s));char e[200];CHECK(simulation_configure(&s,a,2,e,sizeof(e)));int p;for(size_t i=0;i<count;i++)CHECK(simulation_create(&s,"worker",1,4,&p,e,sizeof(e)));for(size_t i=0;i<count;i++){CHECK(simulation_tick(&s,e,sizeof(e)));CHECK(s.history[i].pid==expected[i]);}simulation_destroy(&s);}
+static void scheduler_tests(void){const int fcfs[]={101,102,103},lifo[]={103,102,101},prio[]={101,102,103};schedule("FCFS",fcfs,3);schedule("LIFO",lifo,3);schedule("PRIORITY",prio,3);
+ Simulation s;CHECK(simulation_init(&s));char e[200];int p;CHECK(simulation_configure(&s,"PRIORITY",2,e,sizeof(e)));CHECK(simulation_create(&s,"low",1,8,&p,e,sizeof(e)));CHECK(simulation_create(&s,"high",1,1,&p,e,sizeof(e)));CHECK(simulation_create(&s,"tie",1,1,&p,e,sizeof(e)));CHECK(simulation_tick(&s,e,sizeof(e)));CHECK(s.history[0].pid==102);CHECK(simulation_tick(&s,e,sizeof(e)));CHECK(s.history[1].pid==103);CHECK(simulation_tick(&s,e,sizeof(e)));CHECK(s.history[2].pid==101);CHECK(s.pcbs[0].completion==3);CHECK(simulation_reset(&s,e,sizeof(e)));CHECK(!s.process_count&&s.clock==0);simulation_destroy(&s);}
+static void concurrency_tests(void){ConcurrencyLab c;concurrency_init(&c);char e[80];rw_reset(&c.rw,0);CHECK(rw_start(&c.rw,1,e,sizeof(e)));CHECK(rw_start(&c.rw,1,e,sizeof(e)));CHECK(rw_start(&c.rw,0,e,sizeof(e)));rw_step(&c.rw);CHECK(c.rw.writer_active&&c.rw.active_readers==0);rw_step(&c.rw);CHECK(c.rw.writer_active&&c.rw.active_readers==0);rw_step(&c.rw);rw_step(&c.rw);CHECK(!c.rw.writer_active&&c.rw.completed_writes==1);rw_step(&c.rw);CHECK(c.rw.active_readers==2);
+ rw_reset(&c.rw,1);CHECK(rw_start(&c.rw,1,e,sizeof(e)));CHECK(rw_start(&c.rw,0,e,sizeof(e)));rw_step(&c.rw);CHECK(c.rw.active_readers==1&&!c.rw.writer_active);
+ dining_reset(&c.dining,0);dining_start(&c.dining,-1);dining_step(&c.dining);for(int f=0;f<5;f++)CHECK(c.dining.fork_owner[f]>=0);dining_step(&c.dining);CHECK(c.dining.deadlock);for(int i=0;i<5;i++)CHECK(c.dining.state[i]!=2);
+ dining_reset(&c.dining,1);dining_start(&c.dining,-1);for(int t=0;t<30;t++){dining_step(&c.dining);CHECK(!c.dining.deadlock);for(int f=0;f<5;f++)if(c.dining.fork_owner[f]>=0){int owner=c.dining.fork_owner[f],side=f==owner?0:1;CHECK(c.dining.held[owner][side]);}}int meals=0;for(int i=0;i<5;i++)meals+=c.dining.meals[i];CHECK(meals>0);}
+int main(void){stack_heap_tests();scheduler_tests();concurrency_tests();printf("PASS: %d C unit assertions\n",checks);return 0;}
