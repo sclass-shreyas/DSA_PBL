@@ -13,6 +13,12 @@ def request(path, data=None, status=200, raw=None, headers=None):
     assert res.status == status, (path, res.status, res.read())
     count += 1
     return json.load(res)
+def assert_trace(state):
+    for event in state['events']:
+        assert 1 <= event['line'] <= len(state['code']), (event, len(state['code']))
+    if state['events']:
+        latest=state['events'][-1]
+        assert state['activeLine']==latest['line'] and state['activeEvent']==latest['kind']
 def run():
     request('/api/reset', {})
     for bad in [{'name':'x','burst':0},{'name':'x','burst':1.5},{'name':'','burst':2},{'name':5,'burst':2},{'name':'x','burst':True},{'name':'x','burst':1001},{'name':'x','burst':2**62},{}]:
@@ -104,21 +110,31 @@ def run():
     # Deterministic concurrency simulators return source-line instrumentation.
     request('/api/concurrency/rw/reset',{'policy':'writer_preference'})
     request('/api/concurrency/rw/start',{'role':'reader'});request('/api/concurrency/rw/start',{'role':'reader'});request('/api/concurrency/rw/start',{'role':'writer'})
-    s=request('/api/concurrency/rw/step',{});assert s['writerActive'] and s['mutexHeld'] and s['semaphore']=='WRITE_LOCK' and s['activeReaders']==0 and s['activeLine']==10
+    s=request('/api/concurrency/rw/step',{});assert_trace(s);assert s['writerActive'] and not s['mutexHeld'] and s['readerMutex']=='UNLOCKED' and s['semaphore']=='WRITE_LOCK' and s['activeReaders']==0 and s['activeLine']==13 and s['activeEvent']=='critical_section'
+    assert s['events'][-1]['kind']=='critical_section' and s['events'][-1]['line']==s['activeLine'] and 'write_section' in s['code'][s['activeLine']-1]
+    assert any(e['kind']=='lock_acquire' and e['line']==12 for e in s['events']) and any(e['kind']=='wait' and e['line']==2 for e in s['events'])
     for _ in range(3):s=request('/api/concurrency/rw/step',{})
     assert not s['writerActive'] and s['completedWrites']==1
-    s=request('/api/concurrency/rw/step',{});assert s['activeReaders']==2 and not s['writerActive'] and s['activeLine']==11
+    s=request('/api/concurrency/rw/step',{});assert_trace(s);assert s['activeReaders']==2 and not s['writerActive'] and s['activeLine']==9 and s['activeEvent']=='critical_section'
+    assert s['events'][-1]['line']==s['activeLine'] and 'read_section' in s['code'][s['activeLine']-1]
+    assert all(any(e['kind']==kind and e['line']==line for e in s['events']) for kind,line in [('mutex_acquire',5),('mutex_release',7),('lock_acquire',8)])
     request('/api/concurrency/rw/reset',{'policy':'reader_preference'})
     request('/api/concurrency/rw/start',{'role':'reader'});request('/api/concurrency/rw/start',{'role':'writer'});s=request('/api/concurrency/rw/step',{})
-    assert s['activeReaders']==1 and not s['writerActive'] and s['code'][5].find('grant_readers')>=0
+    assert s['activeReaders']==1 and not s['writerActive'] and s['code'][19].find('readerPreference')>=0
     request('/api/concurrency/dp/reset',{'strategy':'naive'});request('/api/concurrency/dp/start',{'all':True});request('/api/concurrency/dp/step',{})
-    s=request('/api/concurrency/dp/step',{});assert s['deadlock'] and all(p['state']=='HUNGRY' for p in s['philosophers']) and len(s['waitEdges'])==5 and s['activeLine']==20 and 'wait_for_cycle' in s['code'][19]
+    s=request('/api/concurrency/dp/state',{});assert any(e['kind']=='lock_acquire' and e['line']==6 for e in s['events']) and any(e['kind']=='wait' and e['line']==11 for e in s['events'])
+    s=request('/api/concurrency/dp/step',{});assert_trace(s);assert s['deadlock'] and all(p['state']=='HUNGRY' for p in s['philosophers']) and len(s['waitEdges'])==5 and s['activeLine']==13 and s['activeEvent']=='deadlock'
+    assert s['events'][-1]['kind']=='deadlock' and s['events'][-1]['line']==s['activeLine'] and 'wait_for_cycle' in s['code'][s['activeLine']-1]
     request('/api/concurrency/dp/reset',{'strategy':'resource_order'});request('/api/concurrency/dp/start',{'all':True})
     for _ in range(30):s=request('/api/concurrency/dp/step',{});assert not s['deadlock']
-    assert s['completedMeals']>0 and len(s['code'])>10
+    assert_trace(s);assert s['completedMeals']>0 and len(s['code'])>10 and any(e['kind']=='lock_acquire' and e['line']==8 for e in s['events']) and any(e['kind']=='critical_section' and e['line']==10 for e in s['events']) and any(e['kind']=='lock_release' and e['line']==2 for e in s['events'])
+    assert all('line' in event and 'kind' in event for event in s['events'])
     print(f'PASS: {count} HTTP requests; validation, timelines, concurrent state, static serving')
 if __name__=='__main__':
-    p=subprocess.Popen([r'E:\OScope\build\oscope.exe','18081',str(ROOT/'frontend')],stdout=subprocess.DEVNULL)
+    candidates=list(Path(r'E:\OScope\build').glob('oscope*.exe'))
+    if not candidates: raise SystemExit('No C server executable found in E:\\OScope\\build; run build.ps1 first')
+    server=max(candidates,key=lambda item:item.stat().st_mtime)
+    p=subprocess.Popen([str(server),'18081',str(ROOT/'frontend')],stdout=subprocess.DEVNULL)
     try:
         for _ in range(100):
             try: urllib.request.urlopen(BASE+'/api/state');break

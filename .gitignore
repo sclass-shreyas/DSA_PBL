@@ -2,3 +2,8 @@ build/
 tools/
 __pycache__/
 tests/artifacts/
+/cache/
+/data/
+/logs/
+/temp/
+/test-results/
