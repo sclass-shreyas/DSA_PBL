@@ -3,12 +3,32 @@
 
 #include <stddef.h>
 
-typedef struct { int *items; size_t count, capacity; } IntStack;
-typedef struct { int pid, priority, arrival; } HeapItem;
-typedef struct { HeapItem *items; size_t count, capacity; int swaps[16][2]; size_t swap_count; char operation[16]; } MinHeap;
-typedef struct QueueNode { int pid; struct QueueNode *next; } QueueNode;
-typedef struct { QueueNode *head, *tail; size_t count; } LinkedQueue;
-typedef struct { int *items; size_t count, capacity, front; } RingQueue;
+typedef struct {
+  int *items;
+  size_t count, capacity;
+} IntStack;
+typedef struct {
+  int pid, priority, arrival;
+} HeapItem;
+typedef struct {
+  HeapItem *items;
+  size_t count, capacity;
+  int swaps[16][2];
+  size_t swap_count;
+  char operation[16];
+} MinHeap;
+typedef struct QueueNode {
+  int pid;
+  struct QueueNode *next;
+} QueueNode;
+typedef struct {
+  QueueNode *head, *tail;
+  size_t count;
+} LinkedQueue;
+typedef struct {
+  int *items;
+  size_t count, capacity, front;
+} RingQueue;
 
 int stack_init(IntStack *stack);
 int stack_push(IntStack *stack, int value);
@@ -22,6 +42,7 @@ void stack_destroy(IntStack *stack);
 int heap_init(MinHeap *heap);
 int heap_insert(MinHeap *heap, HeapItem item);
 int heap_extract_top(MinHeap *heap, HeapItem *item);
+int heap_remove_pid(MinHeap *heap, int pid);
 int heap_peek(const MinHeap *heap, HeapItem *item);
 int heap_is_empty(const MinHeap *heap);
 size_t heap_size(const MinHeap *heap);

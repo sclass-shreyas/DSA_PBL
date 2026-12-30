@@ -1,5 +1,5 @@
 """Real HTTP integration tests; starts/stops its own server on port 18081."""
-import json, subprocess, time, urllib.request, urllib.error
+import json, os, subprocess, time, urllib.request, urllib.error
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'http://127.0.0.1:18081'
@@ -21,10 +21,14 @@ def assert_trace(state):
         assert state['activeLine']==latest['line'] and state['activeEvent']==latest['kind']
 def run():
     request('/api/reset', {})
+    seeded=request('/api/fs/list',{'path':'/'})['entries']
+    assert any(x['name']=='Shared Notes.txt' and x['type']=='text' and 'Readers-Writers' in x['content'] for x in seeded)
     for bad in [{'name':'x','burst':0},{'name':'x','burst':1.5},{'name':'','burst':2},{'name':5,'burst':2},{'name':'x','burst':True},{'name':'x','burst':1001},{'name':'x','burst':2**62},{}]:
         request('/api/processes',bad,400)
     request('/api/processes',raw=b'{',status=400)
     request('/api/tick',raw=b'[]',status=400)
+    for malformed in (b'{"name":"first","name":"second","burst":2}', b'{"burst":2} trailing', b'{"burst":01}', b'{"name":"\\uD800","burst":2}'):
+        request('/api/processes',raw=malformed,status=400)
     request('/api/tick',{},403,headers={'Content-Type':'application/json','Origin':'http://example.com'})
     request('/api/tick',raw=b'{}',status=400,headers={'Content-Type':'text/plain'})
     request('/api/config',{'algorithm':'SJF','quantum':2},400)
@@ -67,6 +71,47 @@ def run():
     assert len({p['pid'] for p in s['processes']})==20
     # Exercise the actual custom queues through their exposed internals.
     request('/api/reset',{})
+    # File-backed Editors share readers, serialize writers, and isolate paths.
+    request('/api/fs/create',{'path':'/','name':'Lock demo.txt','type':'text'})
+    request('/api/fs/save',{'path':'/','name':'Lock demo.txt','content':'editable text'})
+    request('/api/file-lock/reset',{'policy':'writer_preference'})
+    ed1=request('/api/processes',{'name':'Text Editor: Lock demo.txt','burst':1000},201)['processes'][-1]['pid']
+    ed2=request('/api/processes',{'name':'Text Editor: Lock demo.txt','burst':1000},201)['processes'][-1]['pid']
+    ed3=request('/api/processes',{'name':'Text Editor: Lock demo.txt','burst':1000},201)['processes'][-1]['pid']
+    s=request('/api/file-lock/request',{'pid':ed1,'path':'/Lock demo.txt','role':'reader'})
+    assert s['actors'][0]['state']=='READING'
+    s=request('/api/file-lock/request',{'pid':ed2,'path':'/Lock demo.txt','role':'reader'})
+    assert [a['state'] for a in s['actors']]==['READING','READING']
+    s=request('/api/file-lock/request',{'pid':ed3,'path':'/Lock demo.txt','role':'writer'})
+    assert s['actors'][-1]['state']=='WAITING' and s['waiting']==1
+    s=request('/api/file-lock/release',{'pid':ed1})
+    assert s['actors'][-1]['state']=='WAITING'
+    s=request('/api/file-lock/release',{'pid':ed2})
+    assert next(a for a in s['actors'] if a['pid']==ed3)['state']=='WRITING'
+    s=request('/api/kill',{'pid':ed3})
+    assert s['running'] != ed3
+    assert request('/api/file-lock/state',{})['actors']==[]
+    request('/api/file-lock/request',{'pid':ed1,'path':'/missing.txt','role':'reader'},400)
+    request('/api/file-lock/request',{'pid':9999,'path':'/Lock demo.txt','role':'reader'},400)
+    # Different virtual files have independent lock domains.
+    s=request('/api/file-lock/request',{'pid':ed1,'path':'/Lock demo.txt','role':'writer'})
+    assert next(a for a in s['actors'] if a['pid']==ed1)['state']=='WRITING'
+    s=request('/api/file-lock/request',{'pid':ed2,'path':'/Shared Notes.txt','role':'writer'})
+    assert next(a for a in s['actors'] if a['pid']==ed2)['state']=='WRITING'
+    ed4=request('/api/processes',{'name':'Text Editor: Lock demo.txt','burst':1000},201)['processes'][-1]['pid']
+    s=request('/api/file-lock/reset',{'policy':'writer_preference'})
+    request('/api/file-lock/request',{'pid':ed1,'path':'/Lock demo.txt','role':'reader'})
+    request('/api/file-lock/request',{'pid':ed2,'path':'/Lock demo.txt','role':'writer'})
+    s=request('/api/file-lock/request',{'pid':ed4,'path':'/Lock demo.txt','role':'reader'})
+    assert next(a for a in s['actors'] if a['pid']==ed4)['state']=='WAITING'
+    request('/api/file-lock/reset',{'policy':'reader_preference'})
+    request('/api/file-lock/request',{'pid':ed1,'path':'/Lock demo.txt','role':'reader'})
+    request('/api/file-lock/request',{'pid':ed2,'path':'/Lock demo.txt','role':'writer'})
+    s=request('/api/file-lock/request',{'pid':ed4,'path':'/Lock demo.txt','role':'reader'})
+    assert next(a for a in s['actors'] if a['pid']==ed4)['state']=='READING'
+    request('/api/file-lock/reset',{'policy':'reader_preference'})
+    request('/api/kill',{'pid':ed1});request('/api/kill',{'pid':ed2});request('/api/kill',{'pid':ed4})
+    request('/api/reset',{})
     request('/api/config',{'algorithm':'RR','quantum':1})
     for i in range(8): s=request('/api/processes',{'name':f'Ring {i}','burst':5},201)
     assert s['queue']['capacity']==8 and s['queue']['front']==s['queue']['rear']==0
@@ -102,7 +147,7 @@ def run():
     request('/api/fs/create',{'path':'/Documents','name':'../outside','type':'text'},400)
     request('/api/fs/save',{'path':'/Documents','name':'notes.txt','content':'hello\nOScope'})
     listing=request('/api/fs/list',{'path':'/Documents'})
-    assert listing['entries'][0]['content']=='hello\nOScope' and listing['used']==12
+    assert listing['entries'][0]['content']=='hello\nOScope' and listing['used']>=12
     assert request('/api/fs/search',{'query':'NOTES'})['results'][0]['name']=='notes.txt'
     request('/api/fs/rename',{'path':'/Documents','name':'notes.txt','newName':'renamed.txt'})
     request('/api/fs/delete',{'path':'/Documents','name':'renamed.txt'})
@@ -129,10 +174,24 @@ def run():
     for _ in range(30):s=request('/api/concurrency/dp/step',{});assert not s['deadlock']
     assert_trace(s);assert s['completedMeals']>0 and len(s['code'])>10 and any(e['kind']=='lock_acquire' and e['line']==8 for e in s['events']) and any(e['kind']=='critical_section' and e['line']==10 for e in s['events']) and any(e['kind']=='lock_release' and e['line']==2 for e in s['events'])
     assert all('line' in event and 'kind' in event for event in s['events'])
+    # The desktop guide binds locks to the actual Editor process PID.
+    request('/api/reset',{})
+    s=request('/api/guide/reset',{});assert s['activeReaders']==0 and not s['writerActive']
+    editors=[request('/api/processes',{'name':'Text Editor','burst':1000},201)['processes'][-1]['pid'] for _ in range(3)]
+    s=request('/api/concurrency/rw/request',{'role':'reader','pid':editors[0]});assert s['readers'][-1]['id']==editors[0] and s['activeReaders']==1
+    s=request('/api/concurrency/rw/request',{'role':'reader','pid':editors[1]});assert s['activeReaders']==2 and not s['writerActive']
+    s=request('/api/concurrency/rw/request',{'role':'writer','pid':editors[2]});assert s['writers'][-1]['state']=='WAITING' and s['waitingWriters']==[editors[2]]
+    s=request('/api/concurrency/rw/release',{'role':'reader','pid':editors[0]});assert s['activeReaders']==1 and s['writers'][-1]['state']=='WAITING'
+    s=request('/api/concurrency/rw/release',{'role':'reader','pid':editors[1]});assert s['activeReaders']==0 and s['writerActive']
+    request('/api/fs/save',{'path':'/','name':'Shared Notes.txt','content':'written under exclusive lock'})
+    s=request('/api/concurrency/rw/release',{'role':'writer','pid':editors[2]});assert not s['writerActive'] and s['semaphore']=='UNLOCKED'
+    saved=next(x for x in request('/api/fs/list',{'path':'/'})['entries'] if x['name']=='Shared Notes.txt')
+    assert saved['name']=='Shared Notes.txt' and saved['content']=='written under exclusive lock'
     print(f'PASS: {count} HTTP requests; validation, timelines, concurrent state, static serving')
 if __name__=='__main__':
-    candidates=list(Path(r'E:\OScope\build').glob('oscope*.exe'))
-    if not candidates: raise SystemExit('No C server executable found in E:\\OScope\\build; run build.ps1 first')
+    configured=os.environ.get('OSCOPE_SERVER_PATH')
+    candidates=[Path(configured)] if configured else list((ROOT/'build').glob('oscope*.exe'))
+    if not candidates: raise SystemExit(f'No C server executable found in {ROOT / "build"}; run build.ps1 first')
     server=max(candidates,key=lambda item:item.stat().st_mtime)
     p=subprocess.Popen([str(server),'18081',str(ROOT/'frontend')],stdout=subprocess.DEVNULL)
     try:
